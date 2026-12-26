@@ -9,10 +9,12 @@
 #include <cstddef>
 #include <deque>
 #include <forward_list>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <unordered_map>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace loose_quadtree {
@@ -118,7 +120,8 @@ BlocksAllocator::~BlocksAllocator() {
 		void* slot = blocks_head.first_empty_slot;
 		while (slot != nullptr) {
 			auto it = std::upper_bound(blocks_head.blocks.begin(),
-					blocks_head.blocks.end(), reinterpret_cast<Block*>(slot));
+					blocks_head.blocks.end(), reinterpret_cast<Block*>(slot),
+					std::less<Block*>());
 			assert(it != blocks_head.blocks.begin());
 			--it;
 			std::size_t idx = (std::size_t)(it - blocks_head.blocks.begin());
@@ -149,7 +152,7 @@ void* BlocksAllocator::Allocate(std::size_t object_size) {
 	if (blocks_head.first_empty_slot == nullptr) {
 		Block* new_block = new Block();
 		auto insert_pos = std::lower_bound(blocks_head.blocks.begin(),
-				blocks_head.blocks.end(), new_block);
+				blocks_head.blocks.end(), new_block, std::less<Block*>());
 		blocks_head.blocks.insert(insert_pos, new_block);
 		std::size_t empties = blocks_head.slots_in_a_block_;
 		blocks_head.first_empty_slot = reinterpret_cast<void*>(new_block);
@@ -181,7 +184,8 @@ void BlocksAllocator::Deallocate(void* p, std::size_t object_size) {
 	assert(blocks_head.slots_in_a_block_ == kBlockSize / object_size);
 #ifndef NDEBUG
 	auto block_it = std::upper_bound(blocks_head.blocks.begin(),
-			blocks_head.blocks.end(), reinterpret_cast<Block*>(p));
+			blocks_head.blocks.end(), reinterpret_cast<Block*>(p),
+			std::less<Block*>());
 	assert(block_it != blocks_head.blocks.begin());
 	--block_it;
 	assert((std::size_t)(reinterpret_cast<char*>(p) -
@@ -208,7 +212,8 @@ void BlocksAllocator::ReleaseFreeBlocks() {
 		void* slot = blocks_head.first_empty_slot;
 		while (slot != nullptr) {
 			auto it = std::upper_bound(blocks_head.blocks.begin(),
-					blocks_head.blocks.end(), reinterpret_cast<Block*>(slot));
+					blocks_head.blocks.end(), reinterpret_cast<Block*>(slot),
+					std::less<Block*>());
 			assert(it != blocks_head.blocks.begin());
 			--it;
 			std::size_t idx = (std::size_t)(it - blocks_head.blocks.begin());
@@ -233,7 +238,8 @@ void BlocksAllocator::ReleaseFreeBlocks() {
 		void** current = &blocks_head.first_empty_slot;
 		while (*current != nullptr) {
 			auto it = std::upper_bound(blocks_head.blocks.begin(),
-					blocks_head.blocks.end(), reinterpret_cast<Block*>(*current));
+					blocks_head.blocks.end(), reinterpret_cast<Block*>(*current),
+					std::less<Block*>());
 			assert(it != blocks_head.blocks.begin());
 			--it;
 			std::size_t idx = (std::size_t)(it - blocks_head.blocks.begin());
@@ -443,13 +449,16 @@ private:
 	bool CurrentObjectFits() const;
 	FitType CurrentNodeFits() const;
 
+	using BoundSum = typename std::decay<
+		decltype(std::declval<const Number&>() + std::declval<const Number&>())>::type;
+
 	typename LooseQuadtree<Number, Object, BoundingBoxExtractor>::Impl* quadtree_;
 	detail::FullTreeTraversal<Number, Object> traversal_;
 	typename detail::TreeNode<Object>::ObjectContainer::iterator object_iterator_;
 	typename detail::TreeNode<Object>::ObjectContainer::iterator object_iterator_before_;
 	BoundingBox<Number> query_region_;
-	Number query_right_;
-	Number query_bottom_;
+	BoundSum query_right_;
+	BoundSum query_bottom_;
 	QueryType query_type_;
 	int free_ride_from_level_;
 };
@@ -722,7 +731,8 @@ GoUp() {
 template <typename NumberT, typename ObjectT, typename BoundingBoxExtractorT>
 	LooseQuadtree<NumberT, ObjectT, BoundingBoxExtractorT>::Query::Impl::
 Impl() : quadtree_(nullptr), query_region_(0,0,0,0),
-	query_right_(0), query_bottom_(0),
+	query_right_(query_region_.left + query_region_.width),
+	query_bottom_(query_region_.top + query_region_.height),
 	query_type_(QueryType::kEndOfQuery),
 	free_ride_from_level_(LooseQuadtree<Number, Object, BoundingBoxExtractor>::Impl::kInternalMaxDepth) {
 }
@@ -736,8 +746,6 @@ Acquire(typename LooseQuadtree<Number, Object, BoundingBoxExtractor>::Impl* quad
 	assert(query_type != QueryType::kEndOfQuery);
 	quadtree_ = quadtree;
 	query_region_ = *query_region;
-	query_right_ = (Number)(query_region_.left + query_region_.width);
-	query_bottom_ = (Number)(query_region_.top + query_region_.height);
 	query_type_ = query_type;
 	free_ride_from_level_ =
 		LooseQuadtree<Number, Object, BoundingBoxExtractor>::Impl::kInternalMaxDepth;
@@ -745,6 +753,8 @@ Acquire(typename LooseQuadtree<Number, Object, BoundingBoxExtractor>::Impl* quad
 		query_type_ = QueryType::kEndOfQuery;
 	}
 	else {
+		query_right_ = query_region_.left + query_region_.width;
+		query_bottom_ = query_region_.top + query_region_.height;
 		quadtree_->running_queries_++;
 		traversal_.StartAt(quadtree->root_, quadtree->bounding_box_);
 		object_iterator_ = traversal_.GetNode()->objects.before_begin();

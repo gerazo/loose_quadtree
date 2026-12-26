@@ -650,8 +650,9 @@ void StressTest() {
 			while (!query.EndOfQuery()) {
 				BoundingBox<NumberT>* obj = query.GetCurrent();
 				ASSERT(query_region.Intersects(*obj));
+				ASSERT(obj >= &objects[0]);
 				std::size_t id = (std::size_t)(obj - &objects[0]);
-				ASSERT(id >= 0 && id < objects_generated);
+				ASSERT(id < objects_generated);
 				flags[id] = true;
 				query.Next();
 			}
@@ -664,8 +665,9 @@ void StressTest() {
 			while (!query.EndOfQuery()) {
 				BoundingBox<NumberT>* obj = query.GetCurrent();
 				ASSERT(query_region.Contains(*obj));
+				ASSERT(obj >= &objects[0]);
 				std::size_t id = (std::size_t)(obj - &objects[0]);
-				ASSERT(id >= 0 && id < objects_generated);
+				ASSERT(id < objects_generated);
 				flags[id] = true;
 				query.Next();
 			}
@@ -678,8 +680,9 @@ void StressTest() {
 			while (!query.EndOfQuery()) {
 				BoundingBox<NumberT>* obj = query.GetCurrent();
 				ASSERT(obj->Contains(query_region));
+				ASSERT(obj >= &objects[0]);
 				std::size_t id = (std::size_t)(obj - &objects[0]);
-				ASSERT(id >= 0 && id < objects_generated);
+				ASSERT(id < objects_generated);
 				flags[id] = true;
 				query.Next();
 			}
@@ -710,9 +713,64 @@ void RunTests(const char* type_str) {
 
 
 
+template <typename NumberT>
+void TestQueryPromotedBoundCase(BoundingBox<NumberT> obj, BoundingBox<NumberT> region) {
+	LooseQuadtree<NumberT, BoundingBox<NumberT>, TrivialBBExtractor<NumberT>> lqt;
+	lqt.Insert(&obj);
+
+	int got_intersects = 0;
+	for (auto q = lqt.QueryIntersectsRegion(region); !q.EndOfQuery(); q.Next()) {
+		got_intersects++;
+	}
+	ASSERT((got_intersects != 0) == region.Intersects(obj));
+
+	int got_inside = 0;
+	for (auto q = lqt.QueryInsideRegion(region); !q.EndOfQuery(); q.Next()) {
+		got_inside++;
+	}
+	ASSERT((got_inside != 0) == region.Contains(obj));
+
+	int got_contains = 0;
+	for (auto q = lqt.QueryContainsRegion(region); !q.EndOfQuery(); q.Next()) {
+		got_contains++;
+	}
+	ASSERT((got_contains != 0) == obj.Contains(region));
+}
+
+void TestQueryPromotedBounds() {
+	TestQueryPromotedBoundCase<short>(
+		BoundingBox<short>(25000, 0, 100, 10),
+		BoundingBox<short>(20000, 0, 20000, 10));
+	TestQueryPromotedBoundCase<short>(
+		BoundingBox<short>(0, 25000, 10, 100),
+		BoundingBox<short>(0, 20000, 10, 20000));
+	TestQueryPromotedBoundCase<unsigned short>(
+		BoundingBox<unsigned short>(45000, 0, 100, 10),
+		BoundingBox<unsigned short>(40000, 0, 30000, 10));
+	TestQueryPromotedBoundCase<unsigned short>(
+		BoundingBox<unsigned short>(0, 45000, 10, 100),
+		BoundingBox<unsigned short>(0, 40000, 10, 30000));
+	TestQueryPromotedBoundCase<signed char>(
+		BoundingBox<signed char>(80, 0, 10, 10),
+		BoundingBox<signed char>(70, 0, 80, 10));
+	TestQueryPromotedBoundCase<unsigned char>(
+		BoundingBox<unsigned char>(180, 0, 10, 10),
+		BoundingBox<unsigned char>(170, 0, 100, 10));
+	TestQueryPromotedBoundCase<float>(
+		BoundingBox<float>(-1e12f, -1e12f, 1e6f, 1e6f),
+		BoundingBox<float>(-1e12f - 5e5f, -1e12f - 5e5f, 2e6f, 2e6f));
+	TestQueryPromotedBoundCase<double>(
+		BoundingBox<double>(1e15, -1e15, 0.25, 0.25),
+		BoundingBox<double>(1e15 - 1.0, -1e15 - 1.0, 2.0, 2.0));
+	TestQueryPromotedBoundCase<long long>(
+		BoundingBox<long long>(1LL << 50, -(1LL << 50), 1000, 1000),
+		BoundingBox<long long>((1LL << 50) - 500, -(1LL << 50) - 500, 2000, 2000));
+}
+
 int main(int, char*[]) {
 	puts("***** Testing is about to start *****");
 	printf("***** This system is %lu-bit\n", sizeof(void*) * 8);
+	TestQueryPromotedBounds();
 	RunTests<float>("float");
 	RunTests<double>("double");
 	RunTests<long double>("long double");
